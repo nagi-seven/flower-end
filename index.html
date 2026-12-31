@@ -1,0 +1,111 @@
+<!doctype html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>สวนดอกไม้ของเรา</title>
+<link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#304033;--milk:#fffdf8;--pink:#f4a3bd;--leaf:#6d9a68}
+*{margin:0;box-sizing:border-box;-webkit-user-select:none;user-select:none}
+body{position:fixed;inset:0;overflow:hidden;background:var(--milk);color:var(--ink);font-family:Anuphan,sans-serif}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+[hidden]{display:none!important}
+.page{position:absolute;inset:0;z-index:2;background:var(--milk);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:28px;text-align:center}
+.bloom{width:92px;height:92px;margin-bottom:8px}
+h1{font-size:28px;font-weight:600}p{line-height:1.7;max-width:30ch}
+button{font:600 16px Anuphan,sans-serif;border:0;border-radius:99px;padding:14px 26px;background:var(--milk);color:var(--ink)}
+.main{background:var(--pink)}button:focus-visible{outline:3px solid var(--leaf)}
+#bar{position:absolute;z-index:1;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18px);display:flex;gap:10px;justify-content:center}
+#bar button{padding:13px 18px}
+#hint{position:absolute;z-index:1;top:calc(env(safe-area-inset-top) + 16px);left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--milk);border-radius:99px;padding:8px 16px;font-size:14px}
+#shot img{max-width:78%;max-height:60%;border:8px solid #fff;border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 30px #0002}
+</style></head><body>
+<canvas id="c"></canvas>
+<div class="page" id="start">
+<svg class="bloom" viewBox="-50 -50 100 100" aria-hidden="true"><g fill="#f4a3bd"><ellipse cy="-26" rx="15" ry="23"/><ellipse cy="-26" rx="15" ry="23" transform="rotate(72)"/><ellipse cy="-26" rx="15" ry="23" transform="rotate(144)"/><ellipse cy="-26" rx="15" ry="23" transform="rotate(216)"/><ellipse cy="-26" rx="15" ry="23" transform="rotate(288)"/></g><circle r="13" fill="#ffd66b"/></svg>
+<h1>สวนดอกไม้ของเรา</h1>
+<p id="msg">ส่องกล้องไปที่พื้นหรือโต๊ะ แล้วค่อย ๆ แพนไปรอบ ๆ ดอกไม้จะผุดตามเรา</p>
+<button class="main" id="go">เปิดกล้อง</button></div>
+<div id="hint" hidden>ค่อย ๆ แพนกล้อง หรือแตะเพื่อปลูก</div>
+<div id="bar" hidden><button id="clear">ปลูกใหม่</button><button class="main" id="snap">ถ่ายรูป</button><button id="share">ส่งให้เพื่อน</button></div>
+<div class="page" id="shot" hidden><img id="img" alt="รูปสวนดอกไม้"><button class="main" id="save">บันทึกหรือส่งรูป</button><button id="back">กลับไปที่สวน</button></div>
+<audio id="bgm" src="bgm.mp3" loop></audio>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script async crossorigin="anonymous" data-preload-chunks="slam" src="https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1.0.0/dist/xr.js"></script>
+<script>
+const $=id=>document.getElementById(id), MAX=900, flowers=[], dummy=new THREE.Object3D();
+const COLORS=['#ffa9c6','#9fdcf5','#ffe27a','#ffffff','#d3b6f5','#ffc09f'];
+let cam,parts,auto=0,wantShot=false,file;
+
+function petals(){const v=[],n=8;for(let i=0;i<n;i++){const a=i/n*Math.PI*2,
+ p=(r,o,y)=>[Math.cos(a+o)*r,y,Math.sin(a+o)*r],
+ q=[p(.08,0,0),p(.65,-.34,.2),p(1,0,.34),p(.65,.34,.2)];
+ v.push(...q[0],...q[1],...q[2],...q[0],...q[2],...q[3]);}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));g.computeVertexNormals();return g;}
+
+function build(scene){
+ scene.add(new THREE.HemisphereLight(0xffffff,0x99aa88,1));
+ const mat=(c,e)=>new THREE.MeshLambertMaterial({color:c,emissive:e||0,side:THREE.DoubleSide});
+ const make=(g,m)=>{const x=new THREE.InstancedMesh(g,m,MAX);x.count=0;x.frustumCulled=false;scene.add(x);return x;};
+ const stem=new THREE.CylinderGeometry(.012,.018,1,5);stem.translate(0,.5,0);
+ const leaf=new THREE.ConeGeometry(.09,.45,4);leaf.scale(1,1,.2);leaf.translate(0,.22,0);
+ parts={head:make(petals(),mat(0xffffff,0x333333)),eye:make(new THREE.SphereGeometry(.22,8,6),mat(0xffc93c,0x553300)),
+  stem:make(stem,mat(0x6d9a68)),leaf:make(leaf,mat(0x7fae6e))};
+}
+function put(mesh,i,x,y,z,sx,sy,sz,rx,ry,rz){dummy.position.set(x,y,z);dummy.scale.set(sx,sy,sz);dummy.rotation.set(rx,ry,rz);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);}
+
+function plant(p,n){const now=performance.now();
+ for(let k=0;k<n&&flowers.length<MAX;k++){const a=Math.random()*6.28,r=Math.sqrt(Math.random())*.45,i=flowers.length;
+  flowers.push({x:p.x+Math.cos(a)*r,y:p.y,z:p.z+Math.sin(a)*r,h:.18+Math.random()*.32,s:.06+Math.random()*.05,t:now+k*70+r*600,a,px:p.x,pz:p.z});
+  parts.head.setColorAt(i,new THREE.Color(COLORS[Math.random()*COLORS.length|0]));
+  for(const m of Object.values(parts))put(m,i,0,0,0,0,0,0,0,0,0);
+ }
+ for(const m of Object.values(parts))m.count=flowers.length;
+ if(parts.head.instanceColor)parts.head.instanceColor.needsUpdate=true;
+}
+function animate(){const now=performance.now();
+ flowers.forEach((f,i)=>{const g=Math.min(Math.max((now-f.t)/1600,0),1),up=1-Math.pow(1-g,3),
+  open=Math.max(g-.35,0)/.65,sw=Math.sin(now/900+f.a)*.06*up,h=f.h*up,s=f.s*(.25*up+.75*open*open*(3-2*open)),
+  x=f.x-sw*h,y=f.y+h;
+  put(parts.stem,i,f.x,f.y,f.z,up,h,up,0,0,sw);
+  put(parts.leaf,i,f.x,f.y,f.z,up*.35,up*.35,up*.35,0,f.a,.8);
+  put(parts.head,i,x,y,f.z,s,s,s,.15,f.a,sw);
+  put(parts.eye,i,x,y+s*.08,f.z,s,s*.6,s,0,0,0);});
+ for(const m of Object.values(parts))m.instanceMatrix.needsUpdate=true;
+}
+function find(sx,sy){
+ const hit=XR8.XrController.hitTest(sx,sy,['FEATURE_POINT'])[0];
+ if(hit){const p=hit.position;if(cam.position.distanceTo(p)<5&&p.y<cam.position.y-.2&&p.y>-.15)return new THREE.Vector3(p.x,p.y,p.z);}
+ const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(sx*2-1,1-sy*2),cam);
+ const p=ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3());
+ return p&&cam.position.distanceTo(p)<6?p:null;
+}
+const app={name:'garden',
+ onStart:()=>{const x=XR8.Threejs.xrScene();cam=x.camera;build(x.scene);cam.position.set(0,2,0);
+  XR8.XrController.updateCameraProjectionMatrix({origin:cam.position,facing:cam.quaternion});
+  $('start').hidden=true;$('hint').hidden=$('bar').hidden=false;auto=performance.now()+2000;},
+ onUpdate:()=>{const now=performance.now();
+  if(now>auto){auto=now+350;const p=find(.15+Math.random()*.7,.45+Math.random()*.45);
+   if(p&&!flowers.some(f=>Math.hypot(f.px-p.x,f.pz-p.z)<.55&&Math.abs(f.y-p.y)<.3))plant(p,14);}
+  animate();},
+ onRender:()=>{if(!wantShot)return;wantShot=false;$('c').toBlob(b=>{file=new File([b],'garden.jpg',{type:'image/jpeg'});$('img').src=URL.createObjectURL(b);$('shot').hidden=false;},'image/jpeg',.92);},
+ onCameraStatusChange:({status})=>{if(status==='failed')fail('เปิดกล้องไม่ได้ ให้เปิดลิงก์นี้ใน Safari แล้วกดอนุญาตกล้อง');},
+ onException:()=>fail('เปิด AR ไม่สำเร็จ ให้รีเฟรชหน้า หรือเปิดลิงก์ใน Safari')};
+function fail(t){$('start').hidden=false;$('msg').textContent=t;$('go').textContent='ลองอีกครั้ง';$('go').onclick=()=>location.reload();}
+function resize(){const c=$('c'),d=Math.min(devicePixelRatio,2);c.width=innerWidth*d;c.height=innerHeight*d;}
+
+$('go').onclick=async()=>{
+ if(!window.XR8){$('msg').textContent='กำลังโหลด รอสักครู่แล้วกดอีกครั้ง';return;}
+ $('bgm').play().catch(()=>{});
+ try{for(const E of [window.DeviceMotionEvent,window.DeviceOrientationEvent])
+  if(E&&E.requestPermission&&await E.requestPermission()!=='granted')throw 0;}
+ catch(e){return fail('ต้องอนุญาตการเคลื่อนไหวของเครื่องด้วย ปิดแท็บแล้วเปิดลิงก์ใหม่');}
+ $('msg').textContent='กำลังเตรียมสวน…';window.THREE=THREE;resize();
+ XR8.addCameraPipelineModules([XR8.GlTextureRenderer.pipelineModule(),XR8.Threejs.pipelineModule(),XR8.XrController.pipelineModule(),app]);
+ XR8.run({canvas:$('c'),glContextConfig:{preserveDrawingBuffer:true}});
+};
+$('c').addEventListener('pointerdown',e=>{if(!cam)return;const p=find(e.clientX/innerWidth,e.clientY/innerHeight);if(p)plant(p,18);});
+$('clear').onclick=()=>{flowers.length=0;for(const m of Object.values(parts))m.count=0;auto=performance.now()+1500;};
+$('snap').onclick=()=>wantShot=true;
+$('back').onclick=()=>$('shot').hidden=true;
+$('save').onclick=()=>{if(navigator.canShare&&navigator.canShare({files:[file]}))navigator.share({files:[file]}).catch(()=>{});else{const a=document.createElement('a');a.href=$('img').src;a.download=file.name;a.click();}};
+$('share').onclick=()=>{const url=location.href;if(navigator.share)navigator.share({title:document.title,url}).catch(()=>{});else navigator.clipboard.writeText(url).then(()=>$('hint').textContent='คัดลอกลิงก์แล้ว');};
+</script></body></html>
